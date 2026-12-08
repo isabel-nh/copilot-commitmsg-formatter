@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "hooks": {
+    "PreToolUse": [
+      {
+        "type": "command",
+        "matcher": "*",
+        "command": "node C:/git/isabel-nh/copilot-commitmsg-formatter/hooks/copilot-commitmsg-formatter.ts",
+        "timeoutSec": 30
+      }
+    ]
+  }
+}

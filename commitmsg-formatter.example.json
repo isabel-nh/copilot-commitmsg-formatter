@@ -1,0 +1,6 @@
+{
+  "subjectMax": 50,
+  "bodyWrap": 72,
+  "requireGitmoji": true,
+  "disallowedPatterns": ""
+}
