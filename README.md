@@ -33,6 +33,7 @@ Copilot hooks cannot rewrite the command. When the message needs normalizing, th
 
 1. Install Node 24 or later.
 2. Copy `hooks.example.json` to `~/.copilot/hooks/commitmsg-formatter.json`. Change the path to the clone.
+   Keep the camelCase event name `preToolUse`. The PascalCase name `PreToolUse` reports both the `bash` and `powershell` tools as `Bash`. The hook then parses PowerShell commands as bash. The camelCase matcher is an anchored regex, so `*` is not valid there.
 3. Optional. Copy `commitmsg-formatter.example.json` to `~/.copilot/commitmsg-formatter.json`.
 
 ## Limits
