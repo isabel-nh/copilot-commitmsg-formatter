@@ -5,10 +5,11 @@ export type Range = { start: number; end: number }
 export type Quote = 'none' | 'single' | 'double' | 'ansi'
 export type Part =
   | (Range & { kind: 'literal'; quote: Quote; text: string })
-  | (Range & { kind: 'expansion'; quote: 'none' | 'double'; script?: Script })
+  | (Range & { kind: 'expansion'; quote: 'none' | 'double'; script?: Script; name?: string })
 export type Word = Range & { parts: Part[] }
 export type Heredoc = { delimiter: string; quoted: boolean; stripTabs: boolean; opener: Range; body: Range; text: string }
-export type Command = Range & { words: Word[]; heredocs: Heredoc[]; hasHerestring: boolean; hasStdinRedirect: boolean; inPipeline: boolean }
+// `pipedFrom` holds the words of the previous pipeline stage. Only the PowerShell lexer sets it.
+export type Command = Range & { words: Word[]; heredocs: Heredoc[]; hasHerestring: boolean; hasStdinRedirect: boolean; inPipeline: boolean; pipedFrom?: Word[] }
 export type Script = { commands: Command[]; end: number }
 
 const OPERATOR = /[;&|()\n]/

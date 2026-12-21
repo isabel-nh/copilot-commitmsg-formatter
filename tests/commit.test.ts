@@ -88,3 +88,43 @@ test('rewrite: single-quoted -m and quoted heredocs only', () => {
   expect(rewrite(sources('git commit -F - <<EOF\nplain\nEOF')[0]!, 'x')).toBeUndefined()
   expect(rewrite(h!, 'a\nMSG\nb')).toBeUndefined()
 })
+
+const ps = (command: string) => findCommits(command, CWD, 'pwsh')
+const psSources = (command: string): MessageSource[] => {
+  const found = ps(command)
+  expect(found.length).toBe(1)
+  const plan = classify(found[0]!)
+  if (plan.action !== 'validate') throw new Error(`expected validate, got ${plan.action}`)
+  return plan.sources
+}
+const HERE = ["@'", "✨ Add it's \"quoted\"", '', 'Body with $HOME and `n.', "'@"].join('\n')
+const HERE_TEXT = '✨ Add it\'s "quoted"\n\nBody with $HOME and `n.'
+
+test('pwsh: single-quoted here-string as -m, piped into -F -, or held in a variable', () => {
+  expect(textOf(psSources(`git commit -m ${HERE}`)[0])).toBe(HERE_TEXT)
+  expect(textOf(psSources(`${HERE} | git commit -F -`)[0])).toBe(HERE_TEXT)
+  expect(textOf(psSources(`${HERE} |\n  git commit -F -`)[0])).toBe(HERE_TEXT)
+  expect(textOf(psSources(`$msg = ${HERE}\ngit -C C:\\repo commit -m $msg`)[0])).toBe(HERE_TEXT)
+  expect(textOf(psSources(`$Msg = ${HERE}; $msg | git commit -F -`)[0])).toBe(HERE_TEXT)
+  expect(textOf(psSources(`git commit -m ${HERE}`.replaceAll('\n', '\r\n'))[0])).toBe(HERE_TEXT)
+})
+
+test('pwsh: quoting rules differ from bash', () => {
+  expect(textOf(psSources("git commit -m 'it''s'")[0])).toBe("it's")
+  expect(textOf(psSources('git commit -m "a`tb ""c"""')[0])).toBe('a\tb "c"')
+  expect(textOf(psSources('git commit -m C:\\a\\b')[0])).toBe('C:\\a\\b')
+  expect(textOf(psSources('@"\nplain\n"@ | git commit -F -')[0])).toBe('plain')
+  expect(psSources('@"\n$x\n"@ | git commit -F -')[0]!.kind).toBe('unknown')
+  expect(psSources('git commit -m "$(Get-Date)"')[0]!.kind).toBe('unknown')
+  expect(psSources('Get-Content m.txt | git commit -F -')[0]!.kind).toBe('unknown')
+  expect(psSources('$msg = Get-Content m.txt; git commit -m $msg')[0]!.kind).toBe('unknown')
+})
+
+test('pwsh: commands, directories and editor variables', () => {
+  expect(ps("Write-Host 'git commit -m x'; # git commit -m y\n<# git commit #>")).toEqual([])
+  expect(ps("& git commit -m 'x'").length).toBe(1)
+  expect(ps("Set-Location -Path 'C:\\other repo'; git commit -m x")[0]!.dir).toBe('C:/other repo')
+  expect(ps("$repo = 'C:\\r'; git -C $repo commit -m x")[0]!.dir).toBe('C:/r')
+  expect(classify(ps('git commit --fixup=amend:HEAD')[0]!).action).toBe('deny')
+  expect(classify(ps("$env:GIT_EDITOR = 'true'; git commit --fixup=amend:HEAD")[0]!).action).toBe('skip')
+})

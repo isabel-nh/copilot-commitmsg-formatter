@@ -1,5 +1,7 @@
+import { parsePwsh } from './pwsh.ts'
 import { allCommands, parse, wordValue, type Command, type Heredoc, type Part, type Range, type Script, type Word } from './shell.ts'
 
+export type Shell = 'bash' | 'pwsh'
 export type Edit = Range & { text: string }
 type Target = { kind: 'single'; part: Range } | { kind: 'heredoc'; heredoc: Heredoc }
 
@@ -107,7 +109,19 @@ function messageSource(parts: Part[] | undefined): MessageSource {
   return { kind: 'unknown', reason: UNKNOWN_EXPANSION }
 }
 
+// A quoted string, or a variable that holds one. A bare word that starts a PowerShell statement is a command.
+function quotedText(words: Word[] | undefined): string | undefined {
+  const [w, ...rest] = words ?? []
+  const first = w?.parts[0]
+  if (rest.length > 0 || first?.kind !== 'literal' || first.quote === 'none') return undefined
+  return wordValue(w!)
+}
+
 function stdinSource(c: Command): MessageSource {
+  if (c.pipedFrom !== undefined) {
+    const text = quotedText(c.pipedFrom)
+    return text === undefined ? { kind: 'unknown', reason: '-F - reads a pipeline value other than a literal string' } : { kind: 'text', text }
+  }
   const h = c.heredocs[c.heredocs.length - 1]
   if (h !== undefined && !c.hasHerestring) return heredocSource(h, false)
   return { kind: 'unknown', reason: '-F - reads stdin from something other than a heredoc' }
@@ -158,14 +172,49 @@ function parseCommit(cmd: Command, from: number, dir: string | undefined, editor
   return c
 }
 
+const PWSH_CD = new Set(['cd', 'chdir', 'sl', 'set-location', 'pushd', 'push-location'])
+
+// A PowerShell assignment `$name = value`: the variable name and the value words.
+function assignment(cmd: Command): { name: string; op: string; value: Word[] } | undefined {
+  const [target, op, ...value] = cmd.words
+  const [p, ...rest] = target?.parts ?? []
+  const operator = op === undefined ? undefined : wordValue(op)
+  if (rest.length > 0 || p?.kind !== 'expansion' || p.name === undefined || operator === undefined || !/^[+\-*/%?]?=$/.test(operator)) return undefined
+  return { name: p.name.toLowerCase(), op: operator, value }
+}
+
+// Puts the value of each variable that holds a known string in place of its expansion.
+function resolveVars(cmd: Command, vars: ReadonlyMap<string, string>): Command {
+  const word = (w: Word): Word => ({
+    ...w,
+    parts: w.parts.map((p): Part => {
+      const text = p.kind === 'expansion' && p.name !== undefined ? vars.get(p.name.toLowerCase()) : undefined
+      return text === undefined ? p : { kind: 'literal', quote: p.quote === 'double' ? 'double' : 'single', text, start: p.start, end: p.end }
+    }),
+  })
+  return { ...cmd, words: cmd.words.map(word), pipedFrom: cmd.pipedFrom?.map(word) }
+}
+
 // Every `git commit` run as a command of its own; `git commit` inside quoted text is an argument, not one.
-export function findCommits(command: string, cwd: string): Commit[] {
+export function findCommits(command: string, cwd: string, shell: Shell = 'bash'): Commit[] {
   const out: Commit[] = []
+  const pwsh = shell === 'pwsh'
+  const vars = new Map<string, string>()
+  let envEditor = false
   let dir: string | undefined = normalizeDrive(cwd)
-  for (const cmd of allCommands(parse(command))) {
+  for (const raw of allCommands(pwsh ? parsePwsh(command) : parse(command))) {
+    const assigned = pwsh ? assignment(raw) : undefined
+    const cmd = pwsh ? resolveVars(raw, vars) : raw
+    if (assigned !== undefined) {
+      const value = assigned.op === '=' ? quotedText(resolveVars({ ...raw, words: assigned.value }, vars).words) : undefined
+      if (value === undefined) vars.delete(assigned.name)
+      else vars.set(assigned.name, value)
+      if (assigned.name === 'env:git_editor') envEditor = value !== undefined && value !== ''
+      continue
+    }
     const values = cmd.words.map(wordValue)
     let k = 0
-    let editorSet = false
+    let editorSet = envEditor
     for (; k < values.length; k++) {
       const v = values[k]
       if (v === undefined) break
@@ -173,7 +222,12 @@ export function findCommits(command: string, cwd: string): Commit[] {
       else if (!PREFIX_WORDS.has(v)) break
     }
     const head = values[k]
-    if (head === 'cd' || head === 'pushd') {
+    if (pwsh && head !== undefined && PWSH_CD.has(head.toLowerCase())) {
+      const target = values.slice(k + 1).find(v => v === undefined || !v.startsWith('-'))
+      dir = target === undefined ? undefined : resolve(target, dir)
+      continue
+    }
+    if (!pwsh && (head === 'cd' || head === 'pushd')) {
       const target = values[k + 1] === '--' ? values[k + 2] : values[k + 1]
       dir = target === undefined ? undefined : resolve(target, dir)
       continue

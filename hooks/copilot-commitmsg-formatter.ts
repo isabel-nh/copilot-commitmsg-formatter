@@ -7,7 +7,10 @@ import { checkMessage, DEFAULT_RULES, type Rules } from './message.ts'
 
 const CONFIG = join(homedir(), '.copilot', 'commitmsg-formatter.json')
 const SHELL = new Set(['bash', 'powershell', 'Bash', 'PowerShell'])
-const LITERAL = "Pass the message as literal text: -m '<message>', or -F - with a quoted heredoc (<<'EOF')."
+const LITERAL = {
+  bash: "Pass the message as literal text: -m '<message>', or -F - with a quoted heredoc (<<'EOF').",
+  pwsh: "Pass the message as literal text: -m with a single-quoted here-string (@'<newline>...<newline>'@), or pipe one into git commit -F -.",
+}
 
 export function rulesFrom(options: Record<string, unknown>): { rules: Rules; error?: string } {
   const int = (v: unknown, min: number, fallback: number) => (typeof v === 'number' && Number.isFinite(v) && v >= min ? Math.floor(v) : fallback)
@@ -58,7 +61,9 @@ function main() {
     options = JSON.parse(readFileSync(CONFIG, 'utf8'))
   } catch {}
   const { rules, error } = rulesFrom(options)
-  const commits = findCommits(command, String(input.cwd ?? process.cwd()))
+  const shell = tool.toLowerCase() === 'powershell' ? 'pwsh' : 'bash'
+  const literal = LITERAL[shell]
+  const commits = findCommits(command, String(input.cwd ?? process.cwd()), shell)
   if (commits.length === 0) return
   if (error !== undefined) emit(error)
 
@@ -73,13 +78,13 @@ function main() {
 
     const texts: string[] = []
     for (const source of plan.sources) {
-      if (source.kind === 'unknown') emit(`the commit message cannot be checked: ${source.reason}. ${LITERAL}`)
+      if (source.kind === 'unknown') emit(`the commit message cannot be checked: ${source.reason}. ${literal}`)
       if (source.kind === 'text') {
         texts.push(source.text)
         continue
       }
       const path = resolve(source.path, commit.dir)
-      if (path === undefined || !existsSync(path)) emit(`the -F file ${source.path} could not be read, so its message cannot be checked. ${LITERAL}`)
+      if (path === undefined || !existsSync(path)) emit(`the -F file ${source.path} could not be read, so its message cannot be checked. ${literal}`)
       texts.push(readFileSync(path, 'utf8'))
     }
 
